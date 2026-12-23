@@ -52,6 +52,7 @@ export function useBodyTracking() {
     let scene: SpatialScene | undefined, drawn = 0, presented = 0;
     const perf = new PerfMonitor();
     const panel = new WindowController();
+    let world: Landmark[] = [];
     let body: Landmark[] = [], xrayText = '';
     const stable = new StableBody();
     let found: ReturnType<HandStabilizer['apply']> = [], face: FaceData | null = null, ticks = 0;
@@ -78,7 +79,7 @@ export function useBodyTracking() {
       handRenderer.resize(el.videoWidth, el.videoHeight);
       renderer = new SkeletonRenderer(canvas.current!);
       renderer.resize(el.videoWidth, el.videoHeight);
-      el.parentElement!.style.aspectRatio = `${el.videoWidth} / ${el.videoHeight}`;
+      el.parentElement!.style.setProperty('--ar', String(el.videoWidth / el.videoHeight));
       scene = new SpatialScene(sceneCanvas.current!, el.videoWidth, el.videoHeight);
       let lastTime = -1;
       const onFrame = (_: number, meta: VideoFrameCallbackMetadata) => {
@@ -94,7 +95,8 @@ export function useBodyTracking() {
             const start = performance.now();
             const r = tracker!.detect(el, now);
             const points = smoother.apply(r.landmarks, now);
-            renderer!.draw(points);
+            if (!canvas.current!.hidden) renderer!.draw(points);
+            world = r.world ?? [];
             body = stable.apply(points, now);
             found = stabilizer.apply(handTracker!.detect(el, now), now);
             const inferred = performance.now();
@@ -111,7 +113,7 @@ export function useBodyTracking() {
             if (faceTracker && now - shown >= 100) setFaceInfo(face ? 'face tracked' : 'no face');
             if (command.current !== null) { panel.setOpen(command.current); command.current = null; }
             panel.update(controller.hands, now, el.videoWidth / el.videoHeight);
-            handRenderer!.draw(found.flatMap(f => f.landmarks));
+            if (!handCanvas.current!.hidden) handRenderer!.draw(found.flatMap(f => f.landmarks));
             if (now - shown >= 100) { shown = now; setHands(controller.hands); setMode(panel.state.mode); }
             perf.frame(presented, r.latencyMs + (inferred - start - r.latencyMs) + (faceDone - inferred), performance.now() - start);
           }
@@ -123,7 +125,7 @@ export function useBodyTracking() {
           }
           const t0 = performance.now();
           const seen = scene!.render(panel.state, controller.hands, Math.min((now - (drawn || now)) / 1000, 0.1),
-            { body, hands: found, face }, now, live.current);
+            { body, world, hands: found, face }, now, live.current);
           const text = seen ? 'X-ray: tracking inside the window' : 'X-ray: nothing tracked inside the window';
           if (text !== xrayText) setXray(xrayText = text);
           perf.render(performance.now() - t0); drawn = now;

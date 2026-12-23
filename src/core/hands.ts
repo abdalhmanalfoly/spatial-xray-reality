@@ -3,7 +3,7 @@ import type { Landmark } from './types';
 export type Side = 'Left' | 'Right';
 export const SIDES: Side[] = ['Left', 'Right'];
 /** score is the handedness score: MediaPipe gives no per-landmark confidence for hands. */
-export interface Hand { side: Side; score: number; landmarks: Landmark[]; stale: boolean }
+export interface Hand { side: Side; score: number; landmarks: Landmark[]; stale: boolean; world?: Landmark[] }
 export interface HandTracker { detect(video: HTMLVideoElement, timestampMs: number): Hand[]; close(): void }
 export const HAND_CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
   [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],

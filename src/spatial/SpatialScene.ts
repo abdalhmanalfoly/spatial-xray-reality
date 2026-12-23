@@ -4,6 +4,7 @@ import { partsFor, rotate, type Input, type Mode } from '../xray/modes';
 import { BodyRegionMapper } from '../xray/BodyRegionMapper';
 import { XRayRenderer, type Look } from '../xray/XRayRenderer';
 import type { HandState } from '../gestures/GestureController';
+import { SkeletonRig } from '../xray/SkeletonRig';
 import { CAM, viewToWorld } from './mapping';
 import { SpatialWindow } from './SpatialWindow';
 import type { WindowState } from './WindowController';
@@ -23,6 +24,7 @@ export class SpatialScene {
   private cursors = [0, 1].map(() => new THREE.Mesh(this.ring, new THREE.MeshBasicMaterial({ depthTest: false })));
   private mapper = new BodyRegionMapper();
   private xray = new XRayRenderer();
+  private rig = new SkeletonRig();
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
     this.gl = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, stencil: true });
     this.gl.setSize(width, height, false);
@@ -31,7 +33,7 @@ export class SpatialScene {
     this.scene.add(this.panel.group, ...this.cursors);
     const x = this.xray;
     this.panel.group.add(x.mask, x.scan, x.dot);
-    this.scene.add(x.glow, x.bones, x.labels);
+    this.scene.add(x.glow, x.bones, x.labels, this.rig.group);
   }
   render(state: WindowState, hands: HandState[], dt: number, input: Input, time = 0, set: Settings = DEFAULTS) {
     // nothing on screen and nothing changing: skip the GPU work
@@ -55,13 +57,17 @@ export class SpatialScene {
     const body = rotate(input.body, set.angle);
     const labels = open && set.labels && (set.mode === 'body' || set.mode === 'combined') && body.length
       ? NAMES.filter(([i]) => isTracked(body[i])).map(([i, text]) => ({ text, x: 1 - body[i].x, y: body[i].y })) : [];
-    this.xray.update(layers, labels, r.shape, r.w, r.h, r.frame.z, aspect, time, set, this.fade);
+    const m = set.mode;
+    this.rig.update(input.body, input.world ?? [], input.hands, m === 'body' || m === 'combined', m === 'hand' || m === 'combined', r.frame.z, aspect, set.angle);
+    this.rig.group.visible = open;
+    // body and hands are drawn by the 3D rig; flat layers remain for the face
+    this.xray.update(layers.map(l => l.joints ? { ...l, width: 0, glow: 0 } : l), labels, r.shape, r.w, r.h, r.frame.z, aspect, time, set, this.fade);
     this.xray.glow.visible = this.xray.bones.visible = this.xray.labels.visible = open;
     this.gl.render(this.scene, this.camera);
     return layers.some(l => l.map.status === 'visible');
   }
   dispose() {
-    this.xray.dispose(); this.panel.dispose(); this.ring.dispose(); this.cursors.forEach(c => c.material.dispose());
+    this.xray.dispose(); this.rig.dispose(); this.panel.dispose(); this.ring.dispose(); this.cursors.forEach(c => c.material.dispose());
     this.gl.clear(); this.gl.dispose();
   }
 }

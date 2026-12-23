@@ -1,12 +1,12 @@
 import { CONNECTIONS } from '../core/skeleton';
 import { HAND_CONNECTIONS, type Hand } from '../core/hands';
 import type { Landmark } from '../core/types';
-export const MODES = { body: 'Body skeleton', hand: 'Hand skeleton', face: 'Face mesh',
-  structure: 'Facial structure (landmark contours)', combined: 'Combined view' };
+export const MODES = { body: 'Body 3D skeleton', hand: 'Hand 3D skeleton', face: 'Face mesh',
+  structure: 'Facial structure (landmark contours)', combined: 'Combined 3D tracking' };
 export type Mode = keyof typeof MODES;
 export type Links = ReadonlyArray<readonly [number, number]>;
 export interface FaceData { points: Landmark[]; mesh: Links; contours: Links }
-export interface Input { body: Landmark[]; hands: Hand[]; face: FaceData | null }
+export interface Input { body: Landmark[]; hands: Hand[]; face: FaceData | null; world?: Landmark[] }
 export interface Part { points: Landmark[]; links: Links; color: number; width: number; glow: number; joints: boolean }
 export const needsFace = (m: Mode) => m === 'face' || m === 'structure' || m === 'combined';
 export function partsFor(mode: Mode, { body, hands, face }: Input): Part[] {

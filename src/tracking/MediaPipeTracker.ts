@@ -12,7 +12,7 @@ export async function createTracker(full = false): Promise<PoseTracker> {
     detect(video, timestampMs) {
       const t0 = performance.now();
       const out = model.detectForVideo(video, timestampMs);
-      return { landmarks: normalize(out.landmarks[0] ?? []), timestampMs, latencyMs: performance.now() - t0 };
+      return { world: normalize(out.worldLandmarks[0] ?? []), landmarks: normalize(out.landmarks[0] ?? []), timestampMs, latencyMs: performance.now() - t0 };
     },
     close: () => model.close(),
   };

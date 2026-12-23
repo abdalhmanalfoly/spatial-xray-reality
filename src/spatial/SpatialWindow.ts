@@ -9,12 +9,12 @@ function rounded(w: number, h: number, r = 0.14) {
   return s;
 }
 const material = (opacity: number) => new THREE.MeshBasicMaterial({
-  color: 0x8fd8ff, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+  color: 0x06232b, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
 export class SpatialWindow {
   readonly group = new THREE.Group();
-  private glow = new THREE.Mesh(new THREE.BufferGeometry(), material(0.08));
-  private glass = new THREE.Mesh(new THREE.BufferGeometry(), material(0.18));
-  private edge = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x8fd8ff, transparent: true }));
+  private glow = new THREE.Mesh(new THREE.BufferGeometry(), material(0.25));
+  private glass = new THREE.Mesh(new THREE.BufferGeometry(), material(0.5));
+  private edge = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1d7885, transparent: true, opacity: 0.9 }));
   private w = 0; private h = 0; private shown = 0;
   constructor() { this.group.add(this.glow, this.glass, this.edge); this.group.visible = false; }
   private resize(w: number, h: number) {
@@ -43,9 +43,9 @@ export class SpatialWindow {
     this.group.scale.setScalar(this.shown);
     this.resize(s.w, s.h);
     const active = s.mode === 'dragging' || s.mode === 'resizing';
-    (this.edge.material as THREE.LineBasicMaterial).color.set(active ? 0x9dffb0 : 0x8fd8ff);
-    this.glow.material.color.set(active ? 0x9dffb0 : 0x8fd8ff);
-    this.glow.material.opacity = active ? 0.22 : 0.08;
+    (this.edge.material as THREE.LineBasicMaterial).color.set(active ? 0x35c9ae : 0x1d7885);
+    this.glow.material.color.set(active ? 0x1f8f7d : 0x0b3d47);
+    this.glow.material.opacity = active ? 0.45 : 0.25;
   }
   dispose() {
     for (const o of [this.glow, this.glass, this.edge]) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
