@@ -14,6 +14,7 @@ import type { Landmark } from '../core/types';
 import { StableBody } from '../core/stability';
 import { createFaceTracker } from '../tracking/MediaPipeFaceTracker';
 import { needsFace, type FaceData } from '../xray/modes';
+import { planeSize } from '../spatial/mapping';
 import { PerfMonitor } from '../core/perf';
 import { statusFor, type Status } from './status';
 
@@ -41,6 +42,8 @@ export function useBodyTracking() {
   const live = useRef(settings); live.current = settings;
   const [full, setFull] = useState(false);
   const command = useRef<boolean | null>(null);
+  const sizing = useRef<{ w: number; h: number } | null>(null);
+  const [size, setSize] = useState({ w: 2.4, h: 1.5, pxW: 0, pxH: 0 });
   const [faceInfo, setFaceInfo] = useState('face model not loaded');
   useEffect(() => controller.subscribe(e =>
     setEvents(list => [`${e.side} ${e.gesture}: ${e.type}`, ...list].slice(0, 5))), [controller]);
@@ -106,15 +109,18 @@ export function useBodyTracking() {
               else if (!loadingFace) {
                 loadingFace = true; setFaceInfo('face model loading');
                 createFaceTracker().then(f => { if (dead) f.close(); else faceTracker = f; })
-                  .catch(() => { loadingFace = false; setFaceInfo('face model failed to load'); setSettings(s => ({ ...s, mode: 'body' })); });
+                  .catch(() => { loadingFace = false; setFaceInfo('face model failed to load'); setSettings(s => ({ ...s, mode: 'hand' })); });
               }
             } else face = null;
             const faceDone = performance.now();
             if (faceTracker && now - shown >= 100) setFaceInfo(face ? 'face tracked' : 'no face');
             if (command.current !== null) { panel.setOpen(command.current); command.current = null; }
+            if (sizing.current) { panel.resize(sizing.current.w, sizing.current.h); sizing.current = null; }
             panel.update(controller.hands, now, el.videoWidth / el.videoHeight);
             if (!handCanvas.current!.hidden) handRenderer!.draw(found.flatMap(f => f.landmarks));
-            if (now - shown >= 100) { shown = now; setHands(controller.hands); setMode(panel.state.mode); }
+            if (now - shown >= 100) { shown = now; setHands(controller.hands); setMode(panel.state.mode);
+              const f = scene!.frame, plane = planeSize(f.z, el.videoWidth / el.videoHeight);
+              setSize({ w: panel.state.w, h: panel.state.h, pxW: Math.round(f.w * Math.cos(f.yaw) / plane.w * el.clientWidth), pxH: Math.round(f.h / plane.h * el.clientHeight) }); }
             perf.frame(presented, r.latencyMs + (inferred - start - r.latencyMs) + (faceDone - inferred), performance.now() - start);
           }
           const sample = perf.sample(now);
@@ -142,7 +148,7 @@ export function useBodyTracking() {
     };
   }, [session, full]);
 
-  return { settings, setSettings, full, setFull, command, faceInfo, xray, sceneCanvas, mode, video, canvas, handCanvas, hands, events, status, error, cameras, activeId, stats, running: !!session,
+  return { size, sizing, settings, setSettings, full, setFull, command, faceInfo, xray, sceneCanvas, mode, video, canvas, handCanvas, hands, events, status, error, cameras, activeId, stats, running: !!session,
     start: (deviceId?: string) => setSession({ deviceId }),
     stop: () => { setSession(null); setStatus('idle'); } };
 }

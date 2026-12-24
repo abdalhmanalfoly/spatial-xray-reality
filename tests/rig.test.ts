@@ -8,3 +8,8 @@ it('keeps image alignment and takes depth from world landmarks', () => {
   expect(a!.x / (5 - a!.z)).toBeCloseTo(-b!.x / (5 - b!.z)); // same screen offset
   expect(place(image, undefined, [[0, 1]], 0, 1)).toEqual([]);
 });
+import { WindowController } from '../src/spatial/WindowController';
+it('clamps slider resize to the pinch limits', () => {
+  const w = new WindowController(); w.setOpen(true); w.resize(9, 0);
+  expect([w.state.w, w.state.h]).toEqual([4, 0.7]);
+});

@@ -18,6 +18,8 @@ export class WindowController {
     this.pinching = new Set(); this.reset(); this.pinching = held;
     if (open) this.state.mode = 'idle';
   }
+  /** Slider resize, in world units, with the same limits as pinch resize. */
+  resize(w: number, h: number) { this.state.w = clamp(w, 1, 4); this.state.h = clamp(h, 0.7, 3); }
   private hit(p: Point, aspect: number) {
     const s = this.state, q = viewToWorld(p.x, p.y, s.z, aspect);
     return Math.abs(q.x - s.x) <= s.w / 2 + 0.15 && Math.abs(q.y - s.y) <= s.h / 2 + 0.15;

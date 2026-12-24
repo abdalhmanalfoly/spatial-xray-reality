@@ -9,7 +9,7 @@ import { CAM, viewToWorld } from './mapping';
 import { SpatialWindow } from './SpatialWindow';
 import type { WindowState } from './WindowController';
 export interface Settings extends Look { mode: Mode; labels: boolean; angle: number }
-export const DEFAULTS: Settings = { mode: 'body', glow: true, scan: true, depth: true, labels: false, angle: 0 };
+export const DEFAULTS: Settings = { mode: 'combined', glow: true, scan: true, depth: true, labels: false, angle: 0 };
 const NAMES: [number, string][] = [[11, 'L shoulder'], [12, 'R shoulder'], [13, 'L elbow'], [14, 'R elbow'],
   [15, 'L wrist'], [16, 'R wrist'], [23, 'L hip'], [24, 'R hip'], [25, 'L knee'], [26, 'R knee']];
 export class SpatialScene {
@@ -52,13 +52,13 @@ export class SpatialScene {
     if (set.mode !== this.mode) { this.mode = set.mode; this.fade = 0; }
     this.fade = Math.min(1, this.fade + dt * 3);
     const open = this.panel.group.visible;
-    const layers = (open ? partsFor(set.mode, input) : []).map(p =>
+    const layers = (open ? partsFor(set.mode, { ...input, body: [] }) : []).map(p =>
       ({ ...p, map: this.mapper.map(rotate(p.points, set.angle), r.frame, aspect, p.links) }));
     const body = rotate(input.body, set.angle);
     const labels = open && set.labels && (set.mode === 'body' || set.mode === 'combined') && body.length
       ? NAMES.filter(([i]) => isTracked(body[i])).map(([i, text]) => ({ text, x: 1 - body[i].x, y: body[i].y })) : [];
     const m = set.mode;
-    this.rig.update(input.body, input.world ?? [], input.hands, m === 'body' || m === 'combined', m === 'hand' || m === 'combined', r.frame.z, aspect, set.angle);
+    this.rig.update(input.body, input.world ?? [], input.hands, input.face, m !== 'hand', m === 'hand' || m === 'combined', r.frame.z, aspect, set.angle);
     this.rig.group.visible = open;
     // body and hands are drawn by the 3D rig; flat layers remain for the face
     this.xray.update(layers.map(l => l.joints ? { ...l, width: 0, glow: 0 } : l), labels, r.shape, r.w, r.h, r.frame.z, aspect, time, set, this.fade);
@@ -66,6 +66,7 @@ export class SpatialScene {
     this.gl.render(this.scene, this.camera);
     return layers.some(l => l.map.status === 'visible');
   }
+  get frame() { return this.panel.rendered.frame; }
   dispose() {
     this.xray.dispose(); this.rig.dispose(); this.panel.dispose(); this.ring.dispose(); this.cursors.forEach(c => c.material.dispose());
     this.gl.clear(); this.gl.dispose();
