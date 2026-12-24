@@ -1,6 +1,15 @@
 # SXR: Spatial X-Ray Reality
 
-A webcam app that places tracked body landmarks and 3D bone models inside a hand-controlled 3D glass window with a sweeping scan effect.
+
+
+<p align="center">
+  <img src="public/image2.jpeg" width="32%" />
+  <img src="public/image3.jpeg" width="32%" />
+  <img src="public/image1.jpeg" width="32%" />
+</p>
+
+
+ places tracked body landmarks and 3D bone models inside a hand-controlled 3D glass window with a sweeping scan effect.
 
 > **Not a medical tool. It cannot see inside the body.** Depth is estimated from 2D landmarks and a heuristic; the rendered bones and skull are illustrative 3D models fitted to webcam landmarks.
 
