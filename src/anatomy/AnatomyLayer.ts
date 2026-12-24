@@ -5,9 +5,13 @@ import { isTracked } from '../core/coords';
 import type { Landmark } from '../core/types';
 import type { FaceData } from '../xray/modes';
 import { place } from '../xray/SkeletonRig';
-import { cameraToView, planeSize, viewToWorld } from '../spatial/mapping';
+import { cameraToView, viewToWorld } from '../spatial/mapping';
 import { Smoother } from '../core/smoothing';
-import { classify, constrain, fitHand, fitSkull, jawAngle, jawMatrix, split, splitJaw, type Bone } from './bones';
+import { ANCHORS as ANCHOR_LIST, classify, constrain, fitHand, fitSkull, jawAngle, jawMatrix, split, splitJaw, type Bone } from './bones';
+import { HandArticulator } from './handConstraints';
+import { FaceStabilizer, type FaceFrame, type TrackingFeedback } from './faceTracking';
+import { HandQualityMonitor } from './trackingQuality';
+import { AdaptiveHeadScale, measureHead, rescaleSkullFit, type ScaleState } from './headScale';
 import { material, scanUniforms } from './xrayMaterial';
 
 const loader = new GLTFLoader();
@@ -28,79 +32,149 @@ const load = () => cache ??= Promise.all(['/models/arm.glb', '/models/skull.glb'
   return { bones, skull };
 }).catch(e => { cache = undefined; throw e; });
 
-function instance(meshes: THREE.Mesh[]) {
+interface Instance {
+  group: THREE.Group; parts: THREE.Mesh[]; alpha: { value: number }; depth: { value: number };
+  mat: THREE.ShaderMaterial;
+}
+function instance(meshes: THREE.Mesh[]): Instance {
   const group = new THREE.Group(), alpha = { value: 0 }, depth = { value: 0 };
-  const mat = material((meshes[0].material as THREE.MeshStandardMaterial).map, alpha, depth);
-  const parts = meshes.map(m => { const x = new THREE.Mesh(m.geometry, mat); x.matrixAutoUpdate = false; x.frustumCulled = false; x.renderOrder = 2; group.add(x); return x; });
+  const mat = material(alpha, depth);
+  const parts = meshes.map((m, i) => {
+    const x = new THREE.Mesh(m.geometry, mat);
+    x.matrixAutoUpdate = false; x.frustumCulled = false; x.renderOrder = 2;
+    group.add(x);
+    return x;
+  });
   group.visible = false;
   return { group, parts, alpha, depth, mat };
 }
 export interface AnatomyInput { hands: Hand[]; body: Landmark[]; face: FaceData | null }
+export interface AnatomyFeedback { hand: { Left: TrackingFeedback; Right: TrackingFeedback }; face: TrackingFeedback }
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export class AnatomyLayer {
   readonly group = new THREE.Group();
   private bones: Bone[] = [];
-  private hands: ReturnType<typeof instance>[] = [];
-  private head?: ReturnType<typeof instance>;
+  private offsets: THREE.Matrix4[] = [];
+  private hands: Instance[] = [];
+  private head?: Instance;
   private dead = false;
   private jaw = 0;
+  private lastNow = 0;
   // world landmarks were unfiltered; the +0.5 shift keeps them inside the filter's accepted range
   private filters = SIDES.map(() => new Smoother(1.5, 8));
+  private articulators = SIDES.map(() => new HandArticulator());
+  private faceFilter = new FaceStabilizer();
+  private handQuality = new HandQualityMonitor();
+  private headScale = new AdaptiveHeadScale();
+  private lastFaceFrame: FaceFrame | null = null;
+  private scaleState: ScaleState | null = null;
+  private fitResidual = 0;
+
   constructor() {
     load().then(({ bones, skull }) => {
       if (this.dead) return;
       this.bones = bones;
+      this.offsets = bones.map(b => new THREE.Matrix4().makeTranslation(b.piece.offset));
       const source = bones.map(b => new THREE.Mesh(b.piece.geometry, new THREE.MeshStandardMaterial()));
       this.hands = SIDES.map(() => instance(source));
       this.head = instance(skull);
       this.group.add(...this.hands.map(h => h.group), this.head.group);
     }).catch(e => console.error('Anatomy models failed to load', e));
   }
-  /** Returns true when at least one anatomical model is tracked. */
-  update(input: AnatomyInput, show: { head: boolean; hands: boolean }, z: number, aspect: number, dt: number, now = 0) {
-    const ease = (o: ReturnType<typeof instance>, on: boolean) => {
+  /** Returns true when at least one anatomical model is tracked, and updates tracking feedback. */
+  update(input: AnatomyInput, show: { head: boolean; hands: boolean }, z: number, aspect: number, dt: number,
+    now = 0, feedback?: AnatomyFeedback): boolean {
+    const dtMs = this.lastNow && now > this.lastNow ? Math.min(now - this.lastNow, 100) : 33;
+    this.lastNow = now;
+    const ease = (o: Instance, on: boolean) => {
       o.alpha.value += ((on ? 1 : 0) - o.alpha.value) * (1 - Math.exp(-12 * dt));
       o.group.visible = o.alpha.value > .01;
     };
     let tracked = false;
     this.hands.forEach((o, n) => {
       const h = input.hands.find(x => x.side === SIDES[n]);
+      if (feedback) feedback.hand[SIDES[n]] = this.handQuality.check(n, h, aspect);
+      if (!h || h.stale) {
+        // Hold the last articulated pose briefly and relax visibility; never snap on recovery.
+        if (!h && now - this.articulators[n].lastSeen > 300) this.articulators[n].reset();
+        ease(o, false);
+        return;
+      }
       const shift = (list: Landmark[], d: number) => list.map(q => ({ ...q, x: q.x + d, y: q.y + d }));
-      const world = h?.world && !h.stale ? shift(this.filters[n].apply(shift(h.world, .5), now), -.5) : h?.world;
-      const pts = show.hands && h ? place(h.landmarks, world, HAND_CONNECTIONS, z, aspect) : [];
+      const world = h.world ? shift(this.filters[n].apply(shift(h.world, .5), now), -.5) : undefined;
+      const pts = show.hands ? place(h.landmarks, world, HAND_CONNECTIONS, z, aspect) : [];
       const ok = pts.length === 21 && [0, 5, 9, 17].every(i => pts[i]);
       if (ok) {
         const p = constrain(pts.map(q => q ?? pts[0]!));
         const e = input.body[SIDES[n] === 'Left' ? 13 : 14];
         let elbow: THREE.Vector3 | undefined;
-        if (e && isTracked(e)) { const v = cameraToView(e.x, e.y), q = viewToWorld(v.x, v.y, p[0].z, aspect); elbow = new THREE.Vector3(q.x, q.y, p[0].z); }
-        fitHand(this.bones, p, SIDES[n] === 'Right', elbow).forEach((m, i) => {
-          // a fingertip that left the frame hides only its own bones
-          const b = this.bones[i];
-          o.parts[i].visible = b.from < 0 || (!!pts[b.from] && !!pts[b.to]);
-          o.parts[i].matrix.copy(m).multiply(new THREE.Matrix4().makeTranslation(b.piece.offset));
-          o.parts[i].matrixWorldNeedsUpdate = true;
-        });
+        if (e && isTracked(e)) {
+          const v = cameraToView(e.x, e.y);
+          const q = viewToWorld(v.x, v.y, p[0].z, aspect);
+          elbow = V(q.x, q.y, p[0].z);
+        }
+        const articulated = this.articulators[n].update(p, elbow, now, dtMs);
+        fitHand(this.bones, articulated.points, SIDES[n] === 'Right', elbow, articulated.wrist)
+          .forEach((m, i) => {
+            const b = this.bones[i];
+            o.parts[i].visible = b.from < 0 || (!!pts[b.from] && !!pts[b.to]);
+            o.parts[i].matrix.copy(m).multiply(this.offsets[i]);
+            o.parts[i].matrixWorldNeedsUpdate = true;
+          });
         o.depth.value = p[9].z; tracked = true;
-      }
+      } else this.articulators[n].reset();
       ease(o, ok);
     });
     if (this.head) {
-      const f = show.head ? input.face?.points : undefined, ok = !!f && f.length > 454;
+      const faceFrame = this.faceFilter.apply(show.head ? input.face : null, z, aspect, now, this.fitResidual);
+      this.lastFaceFrame = faceFrame;
+      const ok = !!faceFrame.data && faceFrame.world.length > 454;
       if (ok) {
-        const w = planeSize(z, aspect).w;
-        const at = (i: number) => { const v = cameraToView(f![i].x, f![i].y), depth = z - f![i].z * w, q = viewToWorld(v.x, v.y, depth, aspect); return new THREE.Vector3(q.x, q.y, depth); };
-        const pose = fitSkull(at);
-        this.jaw += (jawAngle(at(13).distanceTo(at(14)), at(10).distanceTo(at(152))) - this.jaw) * (1 - Math.exp(-20 * dt));
+        const at = (i: number) => faceFrame.world[i];
+        const fit = fitSkull(at);
+        const fitScale = new THREE.Vector3().setFromMatrixScale(fit).x;
+        // Adaptive uniform scale from measured head dimensions; distinguishes distance motion
+        // (face and shoulders co-scale) from a different head size (head-to-shoulder ratio changes).
+        const state = this.headScale.update(measureHead(faceFrame.world, faceFrame.data, input.body), fitScale, dt);
+        this.scaleState = state;
+        const pose = rescaleSkullFit(fit, fitScale > 0 ? state.scale / fitScale : 1);
+        // Mean calibration residual over the rigid upper-face anchors, for confidence gating.
+        let err = 0;
+        for (const [i, x, y, sz] of ANCHOR_LIST) err += V(x, y, sz).applyMatrix4(pose).distanceTo(at(i));
+        this.fitResidual = err / ANCHOR_LIST.length;
+        if (feedback) feedback.face = { status: faceFrame.feedback.status,
+          detail: state.relativeSize > 0
+            ? `${faceFrame.feedback.detail} · ${state.relativeSize.toFixed(2)}× reference`
+            : faceFrame.feedback.detail };
+        const targetJaw = jawAngle(at(13).distanceTo(at(14)), at(10).distanceTo(at(152)));
+        this.jaw += (targetJaw - this.jaw) * (1 - Math.exp(-20 * dt));
+        const jaw = jawMatrix(this.jaw);
         this.head.parts.forEach((part, i) => {
-          part.matrix.copy(pose); if (i) part.matrix.multiply(jawMatrix(this.jaw));
+          part.matrix.copy(pose); if (i) part.matrix.multiply(jaw);
           part.matrixWorldNeedsUpdate = true;
         });
         this.head.depth.value = z; tracked = true;
+      } else {
+        this.fitResidual = 0;
+        if (!faceFrame.data) { this.headScale.reset(); this.scaleState = null; }
+        if (feedback) feedback.face = faceFrame.feedback;
       }
       ease(this.head, ok);
     }
     return tracked;
   }
+  get face(): FaceFrame | null { return this.lastFaceFrame; }
+  get skullScale(): ScaleState | null { return this.scaleState; }
+  resetTracking() {
+    this.filters.forEach(f => f.reset());
+    this.articulators.forEach(a => a.reset());
+    this.faceFilter.reset();
+    this.headScale.reset();
+    this.lastFaceFrame = null; this.scaleState = null;
+    this.jaw = 0; this.fitResidual = 0;
+  }
+  get ready(): boolean { return !!this.head && this.hands.length === 2; }
   dispose() {
     this.dead = true;
     for (const o of [...this.hands, ...(this.head ? [this.head] : [])]) o.mat.dispose();

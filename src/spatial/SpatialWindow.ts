@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GlassRuler, rulerLayout } from './GlassRuler';
 import type { WindowState } from './WindowController';
 function rounded(w: number, h: number, r = 0.14) {
   const s = new THREE.Shape(), x = w / 2, y = h / 2;
@@ -15,8 +16,9 @@ export class SpatialWindow {
   private glow = new THREE.Mesh(new THREE.BufferGeometry(), material(0.07));
   private glass = new THREE.Mesh(new THREE.BufferGeometry(), material(0.12));
   private edge = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.9 }));
+  private ruler = new GlassRuler();
   private w = 0; private h = 0; private shown = 0;
-  constructor() { this.group.add(this.glow, this.glass, this.edge); this.group.visible = false; }
+  constructor() { this.group.add(this.glow, this.glass, this.edge, this.ruler.group); this.group.visible = false; }
   private resize(w: number, h: number) {
     if (Math.abs(w - this.w) < 0.01 && Math.abs(h - this.h) < 0.01) return;
     this.w = w; this.h = h;
@@ -24,6 +26,7 @@ export class SpatialWindow {
     this.glass.geometry = new THREE.ShapeGeometry(rounded(w, h));
     this.glow.geometry = new THREE.ShapeGeometry(rounded(w + 0.14, h + 0.14, 0.2));
     this.edge.geometry = new THREE.BufferGeometry().setFromPoints(rounded(w, h).getPoints(8));
+    this.ruler.update(w, h);
   }
   /** What is on screen right now, including easing and open/close scale. */
   get rendered() {
@@ -31,6 +34,7 @@ export class SpatialWindow {
     return { shape: this.glass.geometry, w: this.w, h: this.h,
       frame: { x: p.x, y: p.y, z: p.z, w: this.w * scale.x, h: this.h * scale.x, yaw: rotation.y } };
   }
+  get measurements() { return rulerLayout(this.w, this.h); }
   /** Eases towards the target state; dt in seconds. */
   update(s: WindowState, dt: number) {
     const k = 1 - Math.exp(-18 * dt), open = s.mode !== 'closed';
@@ -49,5 +53,6 @@ export class SpatialWindow {
   }
   dispose() {
     for (const o of [this.glow, this.glass, this.edge]) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
+    this.ruler.dispose();
   }
 }

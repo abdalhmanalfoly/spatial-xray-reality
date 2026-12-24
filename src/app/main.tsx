@@ -42,8 +42,13 @@ function App() {
         <select aria-label="Camera" value={t.activeId} disabled={!t.cameras.length} onChange={e => t.start(e.target.value)}>
           {t.cameras.map((c, i) => <option key={c.deviceId} value={c.deviceId}>{c.label || `Camera ${i + 1}`}</option>)}
         </select></details>
-      <details><summary>Tracking</summary>
-        <p>Body {Math.round(t.stats.confidence * 100)}%, hands {t.hands.map(h => h.side).join(', ') || 'none'}, {t.faceInfo}.</p>
+      <details open><summary>Tracking</summary>
+        <ul className="track-list" aria-label="Tracking status">
+          {(['Left', 'Right'] as const).map(side => <li key={side}><span className={t.tracking.hand[side].status}>
+            {side} hand: {t.tracking.hand[side].status}</span><small>{t.tracking.hand[side].detail}</small></li>)}
+          <li><span className={t.tracking.face.status}>Head: {t.tracking.face.status}</span><small>{t.tracking.face.detail}</small></li>
+        </ul>
+        <p className="model-status">{t.faceInfo}</p>
         <label>Full body model (restarts)<input type="checkbox" checked={t.full} onChange={e => t.setFull(e.target.checked)} /></label></details>
       <details open><summary>X-Ray visualization</summary>
         <select aria-label="X-ray mode" value={t.settings.mode} onChange={e => t.setSettings({ ...t.settings, mode: e.target.value as Mode })}>

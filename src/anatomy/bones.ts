@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIMITS, type WristPose } from './handConstraints';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 /** Tracking-to-bone map: name, landmark from, landmark to (-1 = rigid with palm, -2 = forearm), rest centroid in arm.glb. */
 export const BONES: [string, number, number, number, number, number][] = [
@@ -55,40 +56,69 @@ const basis = (dir: THREE.Vector3, normal: THREE.Vector3) => {
   return new THREE.Matrix4().makeBasis(y.clone().cross(z), y, z);
 };
 const palmNormal = (w: THREE.Vector3, i: THREE.Vector3, m: THREE.Vector3, l: THREE.Vector3) => i.clone().sub(l).cross(m.clone().sub(w)).normalize();
-/** One matrix per bone from 21 world points. The asset is a RIGHT arm; the on-screen view is mirrored,
- *  so a physical Right hand looks like a left hand and needs the reflected asset. */
-export function fitHand(bones: Bone[], pts: THREE.Vector3[], mirror: boolean, elbow?: THREE.Vector3): THREE.Matrix4[] {
+const around = (origin: THREE.Vector3, q: THREE.Quaternion) =>
+  new THREE.Matrix4().makeTranslation(origin).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
+    .multiply(new THREE.Matrix4().makeTranslation(origin.clone().negate()));
+
+interface RestCache {
+  ends: THREE.Vector3[]; wrist: THREE.Vector3; m: THREE.Vector3; rn: THREE.Vector3;
+  up: THREE.Vector3; invRest: THREE.Matrix4[]; a: THREE.Vector3[]; b: THREE.Vector3[];
+  rest: THREE.Vector3[];
+}
+const caches = new WeakMap<Bone[], { false: RestCache; true: RestCache }>();
+/** Precomputes the rest-pose vectors and basis inverses once per asset, not per frame. */
+function restCache(bones: Bone[], mirror: boolean): RestCache {
+  let pair = caches.get(bones);
+  if (!pair) { pair = { false: build(bones, false), true: build(bones, true) }; caches.set(bones, pair); }
+  return pair[String(mirror) as 'true' | 'false'];
+}
+function build(bones: Bone[], mirror: boolean): RestCache {
   const flip = (v: THREE.Vector3) => mirror ? V(-v.x, v.y, v.z) : v.clone();
-  const end = (n: number) => flip(bones.find(b => b.to === n && b.name.endsWith('metacarpal'))!.b);
+  const ends = [5, 9, 17].map(n => flip(bones.find(b => b.to === n && b.name.endsWith('metacarpal'))!.b));
   const wrist = flip(bones.filter(b => b.from === -1).reduce((s, b) => s.add(b.c), V()).divideScalar(8));
-  const [i, m, l] = [end(5), end(9), end(17)];
-  const rn = palmNormal(wrist, i, m, l), tn = palmNormal(pts[0], pts[5], pts[9], pts[17]);
-  const s = pts[9].distanceTo(pts[0]) / m.distanceTo(wrist);
-  const up = m.clone().sub(wrist), tUp = pts[9].clone().sub(pts[0]);
-  const turn = basis(tUp, tn).multiply(basis(up, rn).transpose());
-  const palm = (v: THREE.Vector3) => v.clone().sub(wrist).applyMatrix4(turn).multiplyScalar(s).add(pts[0]);
+  const [i, m, l] = ends;
+  const rn = palmNormal(wrist, i, m, l);
+  const up = m.clone().sub(wrist);
   const reflect = new THREE.Matrix4().makeScale(mirror ? -1 : 1, 1, 1);
-  const place = (a: THREE.Vector3, b: THREE.Vector3, ta: THREE.Vector3, tb: THREE.Vector3, stretch = true) => {
-    const rest = b.clone().sub(a), goal = tb.clone().sub(ta);
+  return {
+    ends, wrist, m, rn, up,
+    invRest: bones.map(b => basis(flip(b.b).sub(flip(b.a)), rn).transpose()
+      .multiply(new THREE.Matrix4().makeTranslation(flip(b.a).clone().negate())).multiply(reflect)),
+    a: bones.map(b => flip(b.a)), b: bones.map(b => flip(b.b)),
+    rest: bones.map(b => flip(b.b).sub(flip(b.a))),
+  };
+}
+
+/** One matrix per bone from 21 world points. The asset is a RIGHT arm; the on-screen view is mirrored,
+ *  so a physical Right hand looks like a left hand and needs the reflected asset.
+ *  An optional `wrist` pose replaces the simple elbow bend with smooth carpal/forearm articulation. */
+export function fitHand(bones: Bone[], pts: THREE.Vector3[], mirror: boolean, elbow?: THREE.Vector3, wrist?: WristPose): THREE.Matrix4[] {
+  const r = restCache(bones, mirror);
+  const tn = palmNormal(pts[0], pts[5], pts[9], pts[17]);
+  const s = pts[9].distanceTo(pts[0]) / r.m.distanceTo(r.wrist);
+  const tUp = pts[9].clone().sub(pts[0]);
+  const turn = basis(tUp, tn).multiply(basis(r.up, r.rn).transpose());
+  const palm = (v: THREE.Vector3) => v.clone().sub(r.wrist).applyMatrix4(turn).multiplyScalar(s).add(pts[0]);
+  const place = (i: number, ta: THREE.Vector3, tb: THREE.Vector3, stretch = true) => {
+    const rest = r.rest[i], goal = tb.clone().sub(ta);
     const k = stretch ? THREE.MathUtils.clamp(goal.length() / rest.length(), s * .7, s * 1.3) : s;
     return new THREE.Matrix4().makeTranslation(ta).multiply(basis(goal, tn)).multiply(new THREE.Matrix4().makeScale(s, k, s))
-      .multiply(basis(rest, rn).transpose()).multiply(new THREE.Matrix4().makeTranslation(a.clone().negate())).multiply(reflect);
+      .multiply(r.invRest[i]);
   };
-  return bones.map(b => {
-    const a = flip(b.a), z = flip(b.b);
-    if (b.from >= 0) return place(a, z, b.from === 0 ? palm(a) : pts[b.from], pts[b.to]);
-    // carpals follow the palm; forearm points from the wrist towards the elbow when body tracking has it
-    const dir = b.from === -2 && elbow ? elbow.clone().sub(pts[0]).normalize() : tUp.clone().normalize().negate();
+  const forearmDir = wrist?.hasElbow ? wrist.forearmDir : elbow ? elbow.clone().sub(pts[0]).normalize() : tUp.clone().normalize().negate();
+  return bones.map((b, i) => {
+    const a = r.a[i], z = r.b[i];
+    if (b.from >= 0) return place(i, b.from === 0 ? palm(a) : pts[b.from], pts[b.to]);
     if (b.from === -1) {
-      const m = place(a, z, palm(a), palm(z), false);
+      const m = place(i, palm(a), palm(z), false);
+      if (wrist) return wrist.bend.clone().multiply(m);
       if (!elbow) return m;
-      const bend = new THREE.Quaternion().setFromUnitVectors(tUp.clone().normalize().negate(), elbow.clone().sub(pts[0]).normalize());
-      const part = new THREE.Quaternion().slerp(bend, .4);
-      return new THREE.Matrix4().makeTranslation(pts[0]).multiply(new THREE.Matrix4().makeRotationFromQuaternion(part))
-        .multiply(new THREE.Matrix4().makeTranslation(pts[0].clone().negate())).multiply(m);
+      const bend = new THREE.Quaternion().setFromUnitVectors(tUp.clone().normalize().negate(), forearmDir);
+      return around(pts[0], new THREE.Quaternion().slerp(bend, LIMITS.wrist.carpalShare)).multiply(m);
     }
     const start = palm(z), len = a.distanceTo(z) * s;
-    return place(z, a, start, start.clone().addScaledVector(dir, len), false);
+    const m = place(i, start, start.clone().addScaledVector(forearmDir, len), false);
+    return wrist ? wrist.twist.clone().multiply(m) : m;
   });
 }
 const rad = THREE.MathUtils.degToRad;
@@ -112,30 +142,66 @@ export function constrain(pts: THREE.Vector3[]) {
   }
   return out;
 }
-/** Upper-face anchors: face-mesh index -> point on skull.glb (model units). Jaw points are excluded on purpose. */
+/** Upper-face anchors: face-mesh index -> point on skull.glb (model units).
+ *  Calibrated against the supplied asset: orbit rims y≈0.275, glabella y≈0.315/z≈0.202,
+ *  zygomatic arches y≈0.225/x≈±0.115, forehead y≈0.385/z≈0.185, nasal spine y≈0.20/z≈0.222.
+ *  Jaw/chin landmarks are excluded from the rigid cranium fit so the mandible can articulate. */
 export const ANCHORS: [number, number, number, number][] = [
-  [33, .1, .22, .17], [133, .03, .215, .18], [362, -.03, .215, .18], [263, -.1, .22, .17], [168, 0, .235, .21], [2, 0, .13, .22],
-  [10, 0, .365, .2], [116, .125, .18, .13], [345, -.125, .18, .13], [234, .155, .21, .02], [454, -.155, .21, .02],
+  [33, .092, .275, .135], [263, -.092, .275, .135],          // lateral orbital rims (outer eye corners)
+  [133, .032, .275, .185], [362, -.032, .275, .185],        // medial orbital rims (inner eye corners)
+  [168, 0, .315, .202], [10, 0, .385, .185],                // glabella, forehead
+  [2, 0, .20, .222],                                         // nasal spine (soft nose tip projects beyond bone)
+  [116, .115, .225, .145], [345, -.115, .225, .145],        // zygomatic / cheekbones
+  [234, .15, .21, .02], [454, -.15, .21, .02],              // temporal / side face
 ];
-/** Least-squares similarity transform (rotation by polar iteration) over all anchors. */
-export function fitSkull(p: (i: number) => THREE.Vector3) {
-  const src = ANCHORS.map(a => V(a[1], a[2], a[3])), dst = ANCHORS.map(a => p(a[0]).clone());
-  const mean = (l: THREE.Vector3[]) => l.reduce((s, v) => s.add(v), V()).divideScalar(l.length);
-  const cs = mean(src), cd = mean(dst), h = Array(9).fill(0);
-  let norm = 0;
-  src.forEach((s, k) => {
-    const a = s.clone().sub(cs).toArray(), b = dst[k].clone().sub(cd).toArray();
-    norm += a[0] ** 2 + a[1] ** 2 + a[2] ** 2;
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) h[r * 3 + c] += b[r] * a[c];
-  });
-  const H = new THREE.Matrix3().set(...h as [number, number, number, number, number, number, number, number, number]);
-  const R = H.clone().multiplyScalar(1 / Math.cbrt(Math.abs(H.determinant()) || 1));
-  for (let k = 0; k < 20; k++) {
-    const t = R.clone().invert().transpose();
-    R.elements.forEach((x, i) => R.elements[i] = (x + t.elements[i]) / 2);
+/** Relative trust in each anchor: eye sockets and cheekbones dominate, the nose tip is soft tissue. */
+export const ANCHOR_WEIGHTS: Record<number, number> = {
+  33: 1.5, 263: 1.5, 133: 1.2, 362: 1.2, 168: 1.4, 10: 1.2,
+  2: 0.4, 116: 1.0, 345: 1.0, 234: 0.7, 454: 0.7,
+};
+/** Weighted least-squares similarity transform with robust reweighting (polar decomposition).
+ *  Zero-residual inputs (including all existing synthetic fixtures) recover the exact transform. */
+export function fitSkull(p: (i: number) => THREE.Vector3, weights?: (i: number) => number) {
+  const w = ANCHORS.map(a => Math.max(1e-4, weights ? weights(a[0]) : ANCHOR_WEIGHTS[a[0]] ?? 1));
+  const src = ANCHORS.map(a => V(a[1], a[2], a[3]));
+  const dst = ANCHORS.map(a => p(a[0]).clone());
+  const mean = (l: THREE.Vector3[]) => {
+    const sum = V(), total = w.reduce((s, x) => s + x, 0);
+    l.forEach((v, k) => sum.addScaledVector(v, w[k]));
+    return sum.divideScalar(total);
+  };
+  let cs = mean(src), cd = mean(dst);
+  const solve = (ws: number[]) => {
+    cs = V(); cd = V(); const total = ws.reduce((s, x) => s + x, 0);
+    src.forEach((v, k) => cs.addScaledVector(v, ws[k])); cs.divideScalar(total);
+    dst.forEach((v, k) => cd.addScaledVector(v, ws[k])); cd.divideScalar(total);
+    const h = Array(9).fill(0); let norm = 0;
+    src.forEach((s, k) => {
+      const a = s.clone().sub(cs).toArray(), b = dst[k].clone().sub(cd).toArray();
+      norm += ws[k] * (a[0] ** 2 + a[1] ** 2 + a[2] ** 2);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) h[r * 3 + c] += ws[k] * b[r] * a[c];
+    });
+    const H = new THREE.Matrix3().set(...h as [number, number, number, number, number, number, number, number, number]);
+    const R = H.clone().multiplyScalar(1 / Math.cbrt(Math.abs(H.determinant()) || 1));
+    for (let k = 0; k < 20; k++) {
+      const t = R.clone().invert().transpose();
+      R.elements.forEach((x, i) => R.elements[i] = (x + t.elements[i]) / 2);
+    }
+    const scale = R.elements.reduce((sum, x, i) => sum + x * H.elements[i], 0) / (norm || 1);
+    return { R, scale, norm };
+  };
+  let ws = w.slice(), fit = solve(ws);
+  for (let iter = 0; iter < 2; iter++) {
+    const { R, scale } = fit;
+    const residuals = src.map((s, k) => s.clone().sub(cs).multiplyScalar(scale).applyMatrix3(R).add(cd).distanceTo(dst[k]));
+    const median = [...residuals].sort((a, b) => a - b)[residuals.length >> 1] || 1e-3;
+    const tau = Math.max(median * 2.5, 1e-4);
+    ws = w.map((wk, k) => wk / (1 + (residuals[k] / tau) ** 2));
+    fit = solve(ws);
   }
-  const s = R.elements.reduce((sum, x, i) => sum + x * H.elements[i], 0) / norm;
-  return new THREE.Matrix4().setFromMatrix3(R).scale(V(s, s, s)).setPosition(cd.sub(cs.applyMatrix3(R).multiplyScalar(s)));
+  const { R, scale } = fit;
+  return new THREE.Matrix4().setFromMatrix3(R).scale(V(scale, scale, scale))
+    .setPosition(cd.sub(cs.clone().applyMatrix3(R).multiplyScalar(scale)));
 }
 /** Separates the mandible (second largest piece) and the lower teeth from the cranium. */
 export function splitJaw(pieces: Piece[]) {
@@ -143,7 +209,8 @@ export function splitJaw(pieces: Piece[]) {
   const isJaw = (p: Piece) => p === bySize[1] || (p !== bySize[0] && p.box.max.y < .115);
   return { cranium: pieces.filter(p => !isJaw(p)), jaw: pieces.filter(isJaw) };
 }
-export const HINGE = V(0, .2, -.02);
+/** Temporal mandibular condyles measured from skull.glb (mandible hinges at y≈0.205, z≈-0.02). */
+export const HINGE = V(0, .205, -.02);
 export const jawAngle = (lipGap: number, faceHeight: number) => THREE.MathUtils.clamp((lipGap / faceHeight - .02) * 1.6, 0, .45);
 export const jawMatrix = (angle: number) => new THREE.Matrix4().makeTranslation(HINGE)
   .multiply(new THREE.Matrix4().makeRotationX(angle)).multiply(new THREE.Matrix4().makeTranslation(HINGE.clone().negate()));

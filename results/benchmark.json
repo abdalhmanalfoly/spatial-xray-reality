@@ -1,0 +1,71 @@
+{
+  "synthetic": true,
+  "cases": [
+    {
+      "name": "no hands / no face",
+      "frames": 40,
+      "fps": 919.5402298850576,
+      "meanFrameMs": 1.0875,
+      "medianFrameMs": 1.099999999627471,
+      "p95FrameMs": 1.6000000005587935,
+      "cpuMs": 1,
+      "calls": 20,
+      "triangles": 342,
+      "geometries": 9,
+      "textures": 5
+    },
+    {
+      "name": "one hand",
+      "frames": 40,
+      "fps": 587.3715124848578,
+      "meanFrameMs": 1.7024999999906867,
+      "medianFrameMs": 1.7000000001862645,
+      "p95FrameMs": 2.300000000745058,
+      "cpuMs": 1.599999999627471,
+      "calls": 49,
+      "triangles": 161574,
+      "geometries": 38,
+      "textures": 5
+    },
+    {
+      "name": "two hands",
+      "frames": 40,
+      "fps": 465.1162790647305,
+      "meanFrameMs": 2.150000000023283,
+      "medianFrameMs": 2,
+      "p95FrameMs": 4,
+      "cpuMs": 1.900000000372529,
+      "calls": 78,
+      "triangles": 322806,
+      "geometries": 38,
+      "textures": 5
+    },
+    {
+      "name": "face only",
+      "frames": 40,
+      "fps": 255.91810620784395,
+      "meanFrameMs": 3.9074999999720603,
+      "medianFrameMs": 3.7999999998137355,
+      "p95FrameMs": 6.7000000001862645,
+      "cpuMs": 2.7000000001862645,
+      "calls": 22,
+      "triangles": 30111,
+      "geometries": 40,
+      "textures": 5
+    },
+    {
+      "name": "two hands + face",
+      "frames": 40,
+      "fps": 214.82277121353374,
+      "meanFrameMs": 4.655000000004657,
+      "medianFrameMs": 3,
+      "p95FrameMs": 10.900000000372529,
+      "cpuMs": 2.5,
+      "calls": 80,
+      "triangles": 352575,
+      "geometries": 40,
+      "textures": 5
+    }
+  ],
+  "note": "SwiftShader WebGL2, synthetic landmarks, no camera inference"
+}

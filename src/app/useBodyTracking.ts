@@ -9,6 +9,7 @@ import { HAND_CONNECTIONS, HandStabilizer, type HandTracker } from '../core/hand
 import { GestureController, type HandState } from '../gestures/GestureController';
 import { createHandTracker } from '../tracking/MediaPipeHandTracker';
 import { DEFAULTS, SpatialScene, type Settings } from '../spatial/SpatialScene';
+import type { AnatomyFeedback } from '../anatomy/AnatomyLayer';
 import { WindowController, type Mode } from '../spatial/WindowController';
 import type { Landmark } from '../core/types';
 import { StableBody } from '../core/stability';
@@ -19,6 +20,10 @@ import { PerfMonitor } from '../core/perf';
 import { statusFor, type Status } from './status';
 
 const NONE = { fps: 0, inference: 0, processing: 0, render: 0, dropped: 0, confidence: 0 };
+const NO_TRACKING: AnatomyFeedback = {
+  hand: { Left: { status: 'unavailable', detail: 'hand not tracked' }, Right: { status: 'unavailable', detail: 'hand not tracked' } },
+  face: { status: 'unavailable', detail: 'face not tracked' },
+};
 const models = <T,>(p: Promise<T>) => p.catch(() => {
   throw new Error('The tracking models could not load. Check your internet connection, then press Start.');
 });
@@ -45,6 +50,7 @@ export function useBodyTracking() {
   const sizing = useRef<{ w: number; h: number } | null>(null);
   const [size, setSize] = useState({ w: 2.4, h: 1.5, pxW: 0, pxH: 0 });
   const [faceInfo, setFaceInfo] = useState('face model not loaded');
+  const [tracking, setTracking] = useState<AnatomyFeedback>(NO_TRACKING);
   useEffect(() => controller.subscribe(e =>
     setEvents(list => [`${e.side} ${e.gesture}: ${e.type}`, ...list].slice(0, 5))), [controller]);
 
@@ -93,6 +99,7 @@ export function useBodyTracking() {
       const loop = (now: number) => {
         if (dead) return;
         try {
+          let updateUi = false;
           if (el.currentTime !== lastTime) {
             lastTime = el.currentTime;
             const start = performance.now();
@@ -118,7 +125,8 @@ export function useBodyTracking() {
             if (sizing.current) { panel.resize(sizing.current.w, sizing.current.h); sizing.current = null; }
             panel.update(controller.hands, now, el.videoWidth / el.videoHeight);
             if (!handCanvas.current!.hidden) handRenderer!.draw(found.flatMap(f => f.landmarks));
-            if (now - shown >= 100) { shown = now; setHands(controller.hands); setMode(panel.state.mode);
+            updateUi = now - shown >= 100;
+            if (updateUi) { shown = now; setHands(controller.hands); setMode(panel.state.mode);
               const f = scene!.frame, plane = planeSize(f.z, el.videoWidth / el.videoHeight);
               setSize({ w: panel.state.w, h: panel.state.h, pxW: Math.round(f.w * Math.cos(f.yaw) / plane.w * el.clientWidth), pxH: Math.round(f.h / plane.h * el.clientHeight) }); }
             perf.frame(presented, r.latencyMs + (inferred - start - r.latencyMs) + (faceDone - inferred), performance.now() - start);
@@ -134,6 +142,8 @@ export function useBodyTracking() {
             { body, world, hands: found, face }, now, live.current);
           const text = seen ? 'X-ray: tracking inside the window' : 'X-ray: nothing tracked inside the window';
           if (text !== xrayText) setXray(xrayText = text);
+          if (updateUi) setTracking({ ...scene!.tracking,
+            hand: { ...scene!.tracking.hand }, face: { ...scene!.tracking.face } });
           perf.render(performance.now() - t0); drawn = now;
           frame = requestAnimationFrame(loop);
         } catch (e) { fail(e); }
@@ -144,11 +154,11 @@ export function useBodyTracking() {
       dead = true; cancelAnimationFrame(frame); camera.stop(); tracker?.close(); renderer?.draw([]); renderer?.dispose();
       faceTracker?.close(); setFaceInfo('face model not loaded'); handTracker?.close(); handRenderer?.draw([]); handRenderer?.dispose(); controller.reset(); setHands([]); setEvents([]); setXray('');
       scene?.dispose(); setMode('closed');
-      el.srcObject = null; setStats(NONE);
+      el.srcObject = null; setStats(NONE); setTracking(NO_TRACKING);
     };
   }, [session, full]);
 
-  return { size, sizing, settings, setSettings, full, setFull, command, faceInfo, xray, sceneCanvas, mode, video, canvas, handCanvas, hands, events, status, error, cameras, activeId, stats, running: !!session,
+  return { size, sizing, settings, setSettings, full, setFull, command, faceInfo, tracking, xray, sceneCanvas, mode, video, canvas, handCanvas, hands, events, status, error, cameras, activeId, stats, running: !!session,
     start: (deviceId?: string) => setSession({ deviceId }),
     stop: () => { setSession(null); setStatus('idle'); } };
 }

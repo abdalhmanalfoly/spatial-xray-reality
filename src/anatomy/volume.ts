@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 /** x,y: offset in window half-sizes; z: world units; w,h: fraction of window; d: world units; angles in degrees. */
-export const SCAN = { x: 0, y: 0, z: 0, w: 1, h: 1, d: 1.5, yaw: 0, pitch: 0, roll: 0, direction: 0, speed: 0.4, band: 0.3, trail: 0.5 };
+export const SCAN = { x: 0, y: 0, z: 0, w: 1, h: 1, d: 1.5, yaw: 0, pitch: 0, roll: 0, direction: 0, speed: 0.4, band: 1, trail: 0.5 };
 export type Scan = typeof SCAN;
 export const RANGES: [keyof Scan, string, number, number, number][] = [
   ['x', 'Position X', -1, 1, .05], ['y', 'Position Y', -1, 1, .05], ['z', 'Position Z', -1.5, 1.5, .05],
