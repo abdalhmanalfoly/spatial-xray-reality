@@ -11,8 +11,8 @@ import { ANCHORS as ANCHOR_LIST, classify, constrain, fitHand, fitSkull, jawAngl
 import { HandArticulator } from './handConstraints';
 import { FaceStabilizer, type FaceFrame, type TrackingFeedback } from './faceTracking';
 import { HandQualityMonitor } from './trackingQuality';
-import { AdaptiveHeadScale, measureHead, rescaleSkullFit, type ScaleState } from './headScale';
-import { material, scanUniforms } from './xrayMaterial';
+import { AdaptiveHeadScale, measureHead, rescaleSkullFit, SKULL_ENLARGE, type ScaleState } from './headScale';
+import { auraMaterial, eyeLightMaterial, material, scanUniforms } from './xrayMaterial';
 
 const loader = new GLTFLoader();
 let cache: Promise<{ bones: Bone[]; skull: THREE.Mesh[] }> | undefined;
@@ -34,19 +34,28 @@ const load = () => cache ??= Promise.all(['/models/arm.glb', '/models/skull.glb'
 
 interface Instance {
   group: THREE.Group; parts: THREE.Mesh[]; alpha: { value: number }; depth: { value: number };
-  mat: THREE.ShaderMaterial;
+  mats: THREE.ShaderMaterial[];
 }
-function instance(meshes: THREE.Mesh[]): Instance {
+/** `upper` marks which parts receive the V4.1 upper-cranium darkening (cranium only, never jaw/teeth). */
+function instance(meshes: THREE.Mesh[], upper: boolean | boolean[] = false): Instance {
   const group = new THREE.Group(), alpha = { value: 0 }, depth = { value: 0 };
-  const mat = material(alpha, depth);
+  const standard = material(alpha, depth, false), dark = material(alpha, depth, true);
+  const used = new Set<boolean>(), aura = auraMaterial(alpha);
   const parts = meshes.map((m, i) => {
-    const x = new THREE.Mesh(m.geometry, mat);
+    const isUpper = Array.isArray(upper) ? !!upper[i] : upper;
+    used.add(isUpper);
+    const x = new THREE.Mesh(m.geometry, isUpper ? dark : standard);
     x.matrixAutoUpdate = false; x.frustumCulled = false; x.renderOrder = 2;
-    group.add(x);
+    const halo = new THREE.Mesh(m.geometry, aura); // shares the vertex buffers, follows the bone
+    halo.matrixAutoUpdate = false; halo.frustumCulled = false; halo.renderOrder = 1;
+    x.add(halo); group.add(x);
     return x;
   });
+  const mats = [standard, dark].filter((_, i) => used.has(i === 1)).concat(aura);
+  if (!used.has(false)) standard.dispose();
+  if (!used.has(true)) dark.dispose();
   group.visible = false;
-  return { group, parts, alpha, depth, mat };
+  return { group, parts, alpha, depth, mats };
 }
 export interface AnatomyInput { hands: Hand[]; body: Landmark[]; face: FaceData | null }
 export interface AnatomyFeedback { hand: { Left: TrackingFeedback; Right: TrackingFeedback }; face: TrackingFeedback }
@@ -70,6 +79,9 @@ export class AnatomyLayer {
   private lastFaceFrame: FaceFrame | null = null;
   private scaleState: ScaleState | null = null;
   private fitResidual = 0;
+  private eyes: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
+  /** Set from the Skull size control. */
+  skullSize = SKULL_ENLARGE;
 
   constructor() {
     load().then(({ bones, skull }) => {
@@ -78,7 +90,14 @@ export class AnatomyLayer {
       this.offsets = bones.map(b => new THREE.Matrix4().makeTranslation(b.piece.offset));
       const source = bones.map(b => new THREE.Mesh(b.piece.geometry, new THREE.MeshStandardMaterial()));
       this.hands = SIDES.map(() => instance(source));
-      this.head = instance(skull);
+      this.head = instance(skull, [true, false]); // cranium, jaw + lower teeth
+      const glow = eyeLightMaterial(this.head.alpha), quad = new THREE.PlaneGeometry(.11, .11);
+      this.eyes = [.062, -.062].map(() => {
+        const e = new THREE.Mesh(quad, glow);
+        e.matrixAutoUpdate = false; e.frustumCulled = false; e.renderOrder = 3;
+        return e;
+      });
+      this.head.group.add(...this.eyes);
       this.group.add(...this.hands.map(h => h.group), this.head.group);
     }).catch(e => console.error('Anatomy models failed to load', e));
   }
@@ -138,10 +157,16 @@ export class AnatomyLayer {
         // (face and shoulders co-scale) from a different head size (head-to-shoulder ratio changes).
         const state = this.headScale.update(measureHead(faceFrame.world, faceFrame.data, input.body), fitScale, dt);
         this.scaleState = state;
-        const pose = rescaleSkullFit(fit, fitScale > 0 ? state.scale / fitScale : 1);
-        // Mean calibration residual over the rigid upper-face anchors, for confidence gating.
+        const fitted = rescaleSkullFit(fit, fitScale > 0 ? state.scale / fitScale : 1);
+        // One enlargement for the whole assembly: the jaw is posed from the same matrix below.
+        const pose = rescaleSkullFit(fitted, this.skullSize);
+        this.eyes.forEach((e, i) => {
+          e.matrix.copy(pose).multiply(new THREE.Matrix4().makeTranslation(i ? -.062 : .062, .275, .15));
+          e.matrixWorldNeedsUpdate = true;
+        });
+        // Residual is measured before enlargement, so the deliberate 8% is not counted as fit error.
         let err = 0;
-        for (const [i, x, y, sz] of ANCHOR_LIST) err += V(x, y, sz).applyMatrix4(pose).distanceTo(at(i));
+        for (const [i, x, y, sz] of ANCHOR_LIST) err += V(x, y, sz).applyMatrix4(fitted).distanceTo(at(i));
         this.fitResidual = err / ANCHOR_LIST.length;
         if (feedback) feedback.face = { status: faceFrame.feedback.status,
           detail: state.relativeSize > 0
@@ -177,7 +202,8 @@ export class AnatomyLayer {
   get ready(): boolean { return !!this.head && this.hands.length === 2; }
   dispose() {
     this.dead = true;
-    for (const o of [...this.hands, ...(this.head ? [this.head] : [])]) o.mat.dispose();
+    for (const o of [...this.hands, ...(this.head ? [this.head] : [])]) o.mats.forEach(m => m.dispose());
+    this.eyes[0]?.geometry.dispose(); this.eyes[0]?.material.dispose();
   }
 }
 export { scanUniforms };

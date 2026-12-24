@@ -5,11 +5,12 @@ import { XRayRenderer, type Look } from '../xray/XRayRenderer';
 import type { HandState } from '../gestures/GestureController';
 import { AnatomyLayer, scanUniforms, type AnatomyFeedback } from '../anatomy/AnatomyLayer';
 import { SCAN, scanVolume, type Scan } from '../anatomy/volume';
+import { SKULL_ENLARGE } from '../anatomy/headScale';
 import { CAM, viewToWorld } from './mapping';
 import { SpatialWindow } from './SpatialWindow';
 import type { WindowState } from './WindowController';
-export interface Settings extends Look { mode: Mode; volume: Scan }
-export const DEFAULTS: Settings = { mode: 'combined', glow: true, scan: true, depth: true, volume: SCAN };
+export interface Settings extends Look { mode: Mode; volume: Scan; skull: number }
+export const DEFAULTS: Settings = { mode: 'combined', glow: true, scan: true, depth: true, volume: SCAN, skull: SKULL_ENLARGE };
 export interface SceneStats { calls: number; triangles: number; geometries: number; textures: number; cpuMs: number }
 
 export class SpatialScene {
@@ -64,6 +65,7 @@ export class SpatialScene {
     this.fade = Math.min(1, this.fade + dt * 3);
     const open = this.panel.group.visible;
     const m = set.mode, u = scanUniforms;
+    this.anatomy.skullSize = set.skull;
     const tracked = this.anatomy.update(input, { head: m !== 'hand', hands: m !== 'face' }, r.frame.z, aspect, dt, time, this.feedback);
     this.panel.group.updateMatrixWorld();
     u.uInv.value.copy(this.panel.group.matrixWorld).invert();
@@ -72,7 +74,7 @@ export class SpatialScene {
     this.phase = (this.phase + dt * s.speed) % 1;
     const v = scanVolume(s, this.panel.group.matrixWorld, r.w, r.h, this.phase);
     u.uVol.value.copy(v.inverse); u.uBox.value.copy(v.half); u.uDir.value.copy(v.dir);
-    u.uExtent.value = v.extent; u.uScan.value = v.at; u.uBand.value = s.band; u.uTrail.value = s.trail;
+    u.uExtent.value = v.extent; u.uTime.value = time / 1000; u.uScan.value = v.at; u.uBand.value = s.band; u.uTrail.value = s.trail;
     this.box.visible = open && set.scan;
     this.box.matrix.copy(v.matrix).scale(v.half);
     // no window or no scan means no anatomy

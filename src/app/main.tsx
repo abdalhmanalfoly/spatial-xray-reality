@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { Mode } from '../xray/modes';
 import { useBodyTracking } from './useBodyTracking';
 import './style.css';
+import { SKULL_ENLARGE, SKULL_RANGE } from '../anatomy/headScale';
 import { RANGES, SCAN } from '../anatomy/volume';
 const STATUS = { idle: 'Camera off', loading: 'Starting', searching: 'Looking for a body', tracking: 'Tracking', error: 'Stopped' };
 const HINT = {
@@ -24,6 +25,8 @@ function App() {
     const k = Math.max(1 / w, 0.7 / h, Math.min(v / t.size[key], 4 / w, 3 / h));
     t.sizing.current = { w: w * k, h: h * k };
   };
+  const setSkull = (v: number) => t.setSettings(s => ({ ...s,
+    skull: Math.round(Math.min(SKULL_RANGE.max, Math.max(SKULL_RANGE.min, v)) * 100) / 100 }));
   return <main>
     <div className="view">
       <video ref={t.video} muted playsInline />
@@ -59,6 +62,12 @@ function App() {
           <input type="range" min={min} max={max} step={step} value={t.settings.volume[k]}
             onChange={e => t.setSettings({ ...t.settings, volume: { ...t.settings.volume, [k]: +e.target.value } })} /></label>)}
         <button onClick={() => t.setSettings({ ...t.settings, volume: SCAN })}>Reset scan</button></details>
+      <details open><summary>Skull size</summary>
+        <label>Size <b>{Math.round(t.settings.skull * 100)}%</b>
+          <input type="range" {...SKULL_RANGE} value={t.settings.skull} onChange={e => setSkull(+e.target.value)} /></label>
+        <button onClick={() => setSkull(t.settings.skull - SKULL_RANGE.step)}>− Smaller</button>
+        <button onClick={() => setSkull(t.settings.skull + SKULL_RANGE.step)}>+ Bigger</button>
+        <button onClick={() => setSkull(SKULL_ENLARGE)}>Reset size</button></details>
       <details open><summary>Window size</summary>
         {(['w', 'h'] as const).map(k => <label key={k}>{k === 'w' ? 'Width' : 'Height'} <b>{t.mode === 'closed' ? '—' : `${k === 'w' ? t.size.pxW : t.size.pxH} px`}</b>
           <input type="range" min={k === 'w' ? 1 : 0.7} max={k === 'w' ? 4 : 3} step={0.05} value={t.size[k]} disabled={t.mode === 'closed'}

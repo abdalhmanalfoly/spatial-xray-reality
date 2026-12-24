@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { ANCHORS, ANCHOR_WEIGHTS } from './bones';
 import type { Landmark } from '../core/types';
 
+/** Uniform enlargement of the complete skull assembly, mandible and lower teeth included. */
+export const SKULL_ENLARGE = 1.2;
+/** Range of the user's skull size control (multiplier on the face fit). */
+export const SKULL_RANGE = { min: .9, max: 1.6, step: .05 };
+
 /** Reference distances in skull.glb model units, used to convert landmark spans to a uniform scale. */
 export const REFERENCE = {
   outerEye: new THREE.Vector3(.092, .275, .135).distanceTo(new THREE.Vector3(-.092, .275, .135)),
@@ -118,3 +123,4 @@ export function rescaleSkullFit(pose: THREE.Matrix4, factor: number) {
     .multiply(new THREE.Matrix4().makeScale(factor, factor, factor))
     .multiply(new THREE.Matrix4().makeTranslation(ANCHOR_CENTROID.clone().negate()));
 }
+
