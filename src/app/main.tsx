@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { Mode } from '../xray/modes';
 import { useBodyTracking } from './useBodyTracking';
 import './style.css';
+import { RANGES, SCAN } from '../anatomy/volume';
 const STATUS = { idle: 'Camera off', loading: 'Starting', searching: 'Looking for a body', tracking: 'Tracking', error: 'Stopped' };
 const HINT = {
   closed: 'Hold an open palm to open the window.',
@@ -10,7 +11,7 @@ const HINT = {
   dragging: 'Dragging. Pinch with your other hand to resize.',
   resizing: 'Resizing. Move your hands apart or together.',
 };
-const TOGGLES = { glow: 'Glow', scan: 'Scan line', depth: 'Depth shading' } as const;
+const TOGGLES = { glow: 'Glow', scan: 'X-ray scan', depth: 'Depth shading' } as const;
 function App() {
   const t = useBodyTracking();
   const [debug, setDebug] = useState(false);
@@ -49,17 +50,16 @@ function App() {
           {(['combined', 'face', 'hand'] as const).map(k => <option key={k} value={k}>{{ combined: 'Head and hands', face: 'Head only', hand: 'Hands only' }[k]}</option>)}
         </select>
         {(Object.keys(TOGGLES) as (keyof typeof TOGGLES)[]).map(k => <label key={k}>{TOGGLES[k]}
-          <input type="checkbox" checked={t.settings[k]} onChange={e => t.setSettings({ ...t.settings, [k]: e.target.checked })} /></label>)}</details>
+          <input type="checkbox" checked={t.settings[k]} onChange={e => t.setSettings({ ...t.settings, [k]: e.target.checked })} /></label>)}{RANGES.map(([k, label, min, max, step]) => <label key={k}>{label} <b>{t.settings.volume[k]}</b>
+          <input type="range" min={min} max={max} step={step} value={t.settings.volume[k]}
+            onChange={e => t.setSettings({ ...t.settings, volume: { ...t.settings.volume, [k]: +e.target.value } })} /></label>)}
+        <button onClick={() => t.setSettings({ ...t.settings, volume: SCAN })}>Reset scan</button></details>
       <details open><summary>Window size</summary>
         {(['w', 'h'] as const).map(k => <label key={k}>{k === 'w' ? 'Width' : 'Height'} <b>{t.mode === 'closed' ? '—' : `${k === 'w' ? t.size.pxW : t.size.pxH} px`}</b>
           <input type="range" min={k === 'w' ? 1 : 0.7} max={k === 'w' ? 4 : 3} step={0.05} value={t.size[k]} disabled={t.mode === 'closed'}
             onChange={e => resize(k, +e.target.value)} /></label>)}
         <label title="Scale width and height together">Lock aspect ratio<input type="checkbox" checked={lock} onChange={e => setLock(e.target.checked)} /></label>
         <button disabled={t.mode === 'closed'} onClick={() => { t.sizing.current = { w: 2.4, h: 1.5 }; }}>Reset size</button></details>
-      <details><summary>3D skeleton</summary>
-        <label>Turn<input type="range" min={-1.2} max={1.2} step={0.1} value={t.settings.angle}
-          onChange={e => t.setSettings({ ...t.settings, angle: +e.target.value })} /></label>
-        <p>Depth is estimated. The camera cannot see bones.{t.settings.angle !== 0 && ' A turned view does not line up with the video.'}</p></details>
       <details><summary>Gesture controls</summary>
         <p>Open palm opens. Pinch drags, a second pinch resizes. Fist closes.</p>
         <button disabled={!t.running} onClick={() => { t.command.current = true; }}>Open or reset window</button>

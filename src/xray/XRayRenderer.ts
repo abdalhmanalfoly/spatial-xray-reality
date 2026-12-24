@@ -22,7 +22,7 @@ export class XRayRenderer {
   readonly mask = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
     colorWrite: false, depthWrite: false, depthTest: false, transparent: true, side: THREE.DoubleSide,
     stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp }));
-  readonly scan = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.03), flat(0x5ff6ff, 0.5));
+  readonly scan = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.03), flat(0xa78bfa, 0.6));
   readonly dot = new THREE.Mesh(new THREE.CircleGeometry(0.045, 16), flat(0xffb454, 1));
   readonly glow = quads(0.3);
   readonly bones = quads(1);
